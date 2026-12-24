@@ -125,6 +125,8 @@ def main():
         threading.Thread(target=server.shutdown).start()
     signal.signal(signal.SIGINT, quit_)
     signal.signal(signal.SIGTERM, quit_)
+    if hasattr(signal, "SIGHUP"):                  # SSH window closed: still release the servos
+        signal.signal(signal.SIGHUP, quit_)
 
     print("Leg control (%s)" % ("simulation" if args.sim else "real servos"))
     print("Open http://%s:%d on any device on your wifi. Ctrl+C releases the servos and quits." % (lan_ip(), args.port))
