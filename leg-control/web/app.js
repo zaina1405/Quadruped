@@ -58,7 +58,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape') releaseAll(); });
 setInterval(() => fetch('cmd/ping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {}), 1000);
 
 // ---- 3D, with a label pinned to each joint ----
-const TAGS = [['abd', 'Abduction', 1, 70], ['hip', 'Hip', 1, 150], ['knee', 'Knee bend', -1, 112], ['foot', 'Foot forward, out, up', -1, 72]];
+const TAGS = [['abd', 'Abduction', -1, 72], ['hip', 'Hip', 1, 84], ['knee', 'Knee bend', -1, 112], ['foot', 'Foot forward, out, up', -1, 72]];
 const tags = TAGS.map(([name, label, side, reach]) => {
   const value = h('b');
   const el = h('div', { className: 'tag' + (side < 0 ? ' left' : ''), hidden: true }, h('div', {}, value, h('span', {}, label)));

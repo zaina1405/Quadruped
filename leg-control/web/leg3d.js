@@ -128,14 +128,14 @@ export class Leg3D {
       return group;
     };
     const base = part('base', root, standM);
-    this.add(base, new T.BoxGeometry(110, 76, 7), standM, -88, -8, floor + 3.5);
-    this.add(base, new T.BoxGeometry(20, 24, -floor - 10), standM, -94, 0, (floor - 10) / 2);
-    this.add(part('servo_abd', root, this.servoMat.abd), new T.BoxGeometry(40, 21, 38), this.servoMat.abd, -84, 0, 9);
+    this.add(base, new T.BoxGeometry(80, 60, 7), standM, 74, -22, floor + 3.5);
+    this.add(base, new T.BoxGeometry(20, 24, -floor - 10), standM, 74, -12, (floor - 10) / 2);
+    this.add(part('servo_abd', root, this.servoMat.abd), new T.BoxGeometry(40, 21, 38), this.servoMat.abd, 62, 0, 0);
 
     const bracket = part('abd', abd, dark);
-    this.pin(bracket, 6, 26, steel, -52, 0, 0).rotation.z = Math.PI / 2;
-    this.add(bracket, new T.BoxGeometry(6, 58, 34), dark, -38, 12, 0);
-    this.add(part('servo_hip', abd, this.servoMat.hip), new T.BoxGeometry(40, 38, 21), this.servoMat.hip, -15, g.abd_offset - 29, 0);
+    this.pin(bracket, 6, 26, steel, 36, 0, 0).rotation.z = Math.PI / 2;
+    this.add(bracket, new T.BoxGeometry(6, 58, 34), dark, 26, 12, 0);
+    this.add(part('servo_hip', abd, this.servoMat.hip), new T.BoxGeometry(40, 38, 21), this.servoMat.hip, 3, g.abd_offset - 29, 0);
 
     const thigh = part('thigh', hip, print);
     this.pin(thigh, 10, 30, steel, 0, -4, 0);
@@ -169,7 +169,7 @@ export class Leg3D {
     this.rodY = [20, 20];                                   // horn end, shank end: distance out from the leg plane
 
     this.arcs = { hip: this.arc(abd, g.abd_offset, 0), knee: this.arc(hip, 0, -g.thigh) };
-    this.anchors = { abd: [root, -84, 0, 28], hip: [hip, 0, 20, 0], knee: [knee, 0, 20, 0], foot: [knee, 0, 12, -g.shank] };
+    this.anchors = { abd: [root, 62, 0, 16], hip: [hip, 0, 20, 0], knee: [knee, 0, 20, 0], foot: [knee, 0, 12, -g.shank] };
 
     this.trailGeo = new T.BufferGeometry();
     for (const name of ['position', 'color']) this.trailGeo.setAttribute(name, new T.BufferAttribute(new Float32Array(150 * 3), 3));

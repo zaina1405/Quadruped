@@ -1,0 +1,7 @@
+{
+  "_notes": "Where the leg sits in assembly coordinates, for leg-control/tools/make_leg_glb.py. The ball positions are estimates: just inside the horn plate and the crank, since the ball joints are not in the CAD.",
+  "abd_axis_y": -9.85,
+  "outward": 1,
+  "horn_ball_y": 58.4,
+  "crank_ball_y": 44.4
+}

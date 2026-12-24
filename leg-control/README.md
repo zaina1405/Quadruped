@@ -61,5 +61,6 @@ comes off.
 | `geometry.json` | Link lengths, hip offset, linkage points and joint ranges measured in Fusion |
 | `servo.json` | Servo travel, speeds, I2C address |
 | `legctl/moves.py` | The moves. Each is one short function |
+| `web/leg.glb` | The leg you see, built from `../cad/leg` by `tools/make_leg_glb.py`. The pushrod is drawn, since it isn't in the CAD |
 
 Run the tests with `python3 -m unittest discover tests`.
