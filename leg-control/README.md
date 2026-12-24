@@ -39,8 +39,9 @@ If another program on the Pi also uses this servo board, stop it first. Two prog
   first jump, so Setup has you take each horn off, centre the servo, then refit the horn.
 - Release stops the pulses. Some digital servos keep holding anyway, so keep the supply's switch within reach.
   That is the real emergency stop.
-- The CAD linkage only uses about 96° of the knee servo's 300° travel. Without limits, that servo can push the
-  linkage well past both ends.
+- The knee linkage only uses about 80° of its servo's 300° travel. Without limits, that servo can push the shank
+  into the thigh.
+- The pushrod isn't in the CAD. Measure it on the real leg and enter it in Setup, under Knee.
 
 Setup saves to `calibration.json`, which stays on the Pi and out of git. Redo a servo's setup whenever its horn
 comes off.
@@ -48,7 +49,7 @@ comes off.
 ## What protects the leg
 
 - No servo gets a pulse until you ask. Moves need all three servos calibrated.
-- Every pulse is clamped to the ends you marked, and speed is limited.
+- Every pulse is clamped to the ends you marked, and speed is limited. Setup refuses ends where parts touch in the CAD.
 - Each move is checked against your limits first, then shrunk or slowed to fit, or switched off with the reason.
 - If no page has been in touch for 3 seconds the move stops. After a minute the servos release.
 - If the board stops answering or resets, the app stops and says so.
@@ -57,7 +58,7 @@ comes off.
 
 | File | What's in it |
 |---|---|
-| `geometry.json` | Link lengths and linkage points from CAD. `abd_offset` isn't measured yet |
+| `geometry.json` | Link lengths, hip offset, linkage points and joint ranges measured in Fusion |
 | `servo.json` | Servo travel, speeds, I2C address |
 | `legctl/moves.py` | The moves. Each is one short function |
 

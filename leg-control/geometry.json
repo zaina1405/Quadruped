@@ -1,14 +1,15 @@
 {
-  "_notes": "All mm and degrees, from the Fusion CAD via simulator/leg_ik.py. Edit here, restart the app. abd_offset is NOT MEASURED YET. knee_* points are CAD coordinates in the side view with the thigh at 45 degrees.",
-  "thigh": 87.04,
-  "shank": 95.11,
+  "_notes": "mm and degrees, measured in Fusion: 'Robot dog Assembly' v13. Points are CAD (x, z) in the side view with the thigh at 45 degrees. abd_offset is from the abduction axis to the leg plane. Ranges are where the CAD parts stay clear of each other; the stand, wires and pushrod were not checked. The pushrod is not in the CAD, so its real size is entered in Setup.",
+  "thigh": 87.0,
+  "shank": 94.79,
   "foot_ball_r": 17.5,
-  "abd_offset": 0.0,
+  "abd_offset": 46.4,
   "knee_bend_sign": -1,
-  "knee_servo_shaft": [302.2, -3.5],
-  "knee_joint": [342.7, -44.5],
-  "horn_tip": [342.0, 0.0],
-  "crank_tip": [373.6, -43.8],
+  "knee_servo_shaft": [302.2, -3.46],
+  "knee_joint": [342.72, -44.47],
+  "horn_tip": [342.05, 0.03],
+  "crank_tip": [373.83, -43.52],
   "cad_knee_angle": -90.0,
-  "cad_thigh_angle": 45.0
+  "cad_thigh_angle": 45.0,
+  "ranges": {"abd": [-70, 90], "hip": [-90, 90], "knee": [-118, -10]}
 }

@@ -1,7 +1,8 @@
 const $ = id => document.getElementById(id);
-const geo = await (await fetch('geometry')).json();
+const [geo, outlines] = await Promise.all(['geometry', 'outlines'].map(async p => (await fetch(p)).json()));
 const bend = geo.knee_bend_sign;                       // the page shows knee bend as a positive number
 const shown = (name, deg) => name === 'knee' ? deg * bend : deg;
+const outward = y => y - geo.abd_offset;                 // shown from straight below the leg, not the hip axis
 const round = n => Math.round(n) || 0;                 // no "-0"
 
 let state = null, tab = null, picked = 'abd', askLive = false, widePulse = false;
@@ -56,11 +57,34 @@ $('release').onclick = releaseAll;
 addEventListener('keydown', e => { if (e.key === 'Escape') releaseAll(); });
 setInterval(() => fetch('cmd/ping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {}), 1000);
 
-// ---- 3D ----
+// ---- 3D, with a label pinned to each joint ----
+const TAGS = [['abd', 'Abduction', 1, 70], ['hip', 'Hip', 1, 150], ['knee', 'Knee bend', -1, 112], ['foot', 'Foot forward, out, up', -1, 72]];
+const tags = TAGS.map(([name, label, side, reach]) => {
+  const value = h('b');
+  const el = h('div', { className: 'tag' + (side < 0 ? ' left' : ''), hidden: true }, h('div', {}, value, h('span', {}, label)));
+  $('tags').append(el);
+  return { name, side, reach, el, value };
+});
+function placeTags() {
+  if (!view) return;
+  for (const t of tags) {
+    const [x, y] = view.screen(t.name);
+    const reach = t.reach * (view.width < 600 ? 0.5 : 1);
+    t.el.hidden = false;
+    t.el.style.setProperty('--lead', reach - 14 + 'px');
+    t.el.style.transform = `translate(${x + t.side * reach}px, ${y}px) translate(${t.side < 0 ? '-100%' : '0'}, -50%)`;
+  }
+}
+
 let view = null;
 try {
   const { Leg3D } = await import('./leg3d.js');
-  view = new Leg3D($('scene'), geo, (x, y, z) => sendLatest('set_foot', { x, y, z }));
+  const small = matchMedia('(max-width: 820px)');
+  view = new Leg3D($('scene'), geo, {
+    onDrag: (x, y, z) => sendLatest('set_foot', { x, y, z }),
+    onFrame: placeTags,
+    inset: () => small.matches ? { right: 0, bottom: 0 } : { right: 390, bottom: 150 },
+  });
 } catch (e) {
   console.error(e);
   $('hint').textContent = "This browser can't show the 3D view. The controls still work.";
@@ -72,6 +96,8 @@ function showTab(name) {
   for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === name);
   $('setup').hidden = name !== 'setup';
   $('drive').hidden = name !== 'drive';
+  $('dock').classList.toggle('away', name !== 'drive');
+  document.querySelector('aside').classList.toggle('tall', name !== 'drive');
 }
 for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
 
@@ -97,6 +123,21 @@ const GUIDE = {
   },
 };
 
+// The pushrod isn't in the CAD, so its size has to come off the real leg.
+function pushrodForm() {
+  const [length, sideways] = state.pushrod ?? ['', ''];
+  const a = h('input', { id: 'rodLen', type: 'number', step: 'any', value: length }), b = h('input', { id: 'rodSide', type: 'number', step: 'any', value: sideways });
+  return h('section', { className: 'live stack' },
+    h('h2', {}, 'Pushrod'),
+    h('p', { className: 'small soft' }, state.pushrod ? `Seen from the side it is ${state.rod.toFixed(1)} mm long.` : `Not measured yet, so the app uses the ${state.rod.toFixed(1)} mm gap drawn in CAD. The knee angle will be a little off until you measure it.`),
+    h('div', { className: 'row between' }, h('label', { htmlFor: 'rodLen' }, 'Length, ball centre to ball centre'), h('span', {}, a, ' mm')),
+    h('div', { className: 'row between' }, h('label', { htmlFor: 'rodSide' }, 'Sideways distance between the balls'), h('span', {}, b, ' mm')),
+    h('div', { className: 'row' }, h('button', { onclick: async () => {
+      if (!Number.isFinite(a.valueAsNumber) || !Number.isFinite(b.valueAsNumber)) return toast('Type both measurements.');
+      if (await send('set_pushrod', { length: a.valueAsNumber, sideways: b.valueAsNumber })) toast('Pushrod saved.');
+    } }, 'Save pushrod')));
+}
+
 function jogger(name) {
   const step = d => h('button', { onclick: () => send('jog', { joint: name, delta: d, wide: widePulse }), 'aria-label': `Move pulse by ${d} microseconds` }, (d > 0 ? '+' : '−') + Math.abs(d));
   return h('div', { className: 'stack' },
@@ -120,7 +161,7 @@ function renderSetup() {
 
   const bodies = {
     1: () => {
-      const go = h('button', { className: 'power', disabled: true, onclick: () => { again(); send('power_joint', { joint: picked, center: true }); } }, 'Power and centre it');
+      const go = h('button', { className: 'hot', disabled: true, onclick: () => { again(); send('power_joint', { joint: picked, center: true }); } }, 'Power and centre it');
       return [
         h('p', {}, guide.off),
         h('div', { className: 'row' }, h('label', { htmlFor: 'channel' }, 'Plugged into channel'),
@@ -163,7 +204,7 @@ function renderSetup() {
         h('button', { className: j.max == null ? 'main' : '', onclick: () => send('mark_limit', { joint: picked, end: 'max' }) }, j.max == null ? 'Mark + end' : `+ end: ${round(j.max)} µs`)),
     ] : [
       h('p', {}, 'This servo is off. When you power it, it snaps back to where it was, so hold the leg near that position and keep your fingers clear.'),
-      h('div', { className: 'row' }, h('button', { className: 'power', disabled: !state.connected, onclick: () => send('power_joint', { joint: picked }) }, 'Power it again')),
+      h('div', { className: 'row' }, h('button', { className: 'hot', disabled: !state.connected, onclick: () => send('power_joint', { joint: picked }) }, 'Power it again')),
     ],
   };
   const titles = ['Centre the servo', 'Refit the horn', 'Tell the app the angle', 'Mark the ends'];
@@ -177,8 +218,9 @@ function renderSetup() {
         h('p', {}, `Range ${rangeText(j)}, from ${round(j.min)} to ${round(j.max)} µs on channel ${j.channel}.`),
         state.ready ? h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => showTab('drive') }, 'Go to Drive')) : h('p', { className: 'soft' }, 'Pick the next joint above.'),
         h('div', { className: 'row' }, h('button', { onclick: () => { again(); hornOn[picked] = j.powered; send('reset_joint', { joint: picked }); } }, 'Redo setup')))
-      : h('ol', { className: 'steps' }, titles.map((t, i) => h('li', { className: i + 1 < step ? 'past' : i + 1 > step ? 'todo' : '' },
-        h('h2', {}, `${i + 1}. ${t}`), i + 1 === step && bodies[step]()))),
+      : h('ol', { className: 'steps' }, titles.map((t, i) => h('li', { className: i + 1 < step ? 'past' : i + 1 > step ? 'todo' : 'now' },
+        h('i', {}, i + 1 < step ? '✓' : String(i + 1)), h('h2', {}, t), i + 1 === step && h('div', { className: 'stack' }, bodies[step]())))),
+    picked === 'knee' && !j.powered ? pushrodForm() : '',
     step > 1 && step < 5 ? h('div', { className: 'row' }, h('button', { onclick: () => { again(); const joint = picked; send('release', { joint }).then(() => send('reset_joint', { joint })); } }, 'Start this servo over')) : '',
   );
 }
@@ -191,38 +233,51 @@ const held = new Set();                                // sliders under the user
 function slider(id, label, onInput) {
   const input = h('input', { type: 'range', step: 'any', id });
   const out = h('output', { htmlFor: id });
-  const lo = h('span'), hi = h('span');
   input.addEventListener('pointerdown', () => held.add(id));
   for (const t of ['pointerup', 'pointercancel', 'change', 'blur']) input.addEventListener(t, () => held.delete(id));
-  input.addEventListener('input', () => onInput(+input.value));
-  const el = h('div', { className: 'slider' }, h('label', { htmlFor: id }, label), out, input, h('div', { className: 'ends small soft' }, lo, hi));
+  const el = h('div', { className: 'slider' }, input, h('label', { htmlFor: id }, label), out);
+  const paint = () => el.style.setProperty('--p', (input.value - input.min) / (input.max - input.min));
+  input.addEventListener('input', () => { paint(); onInput(+input.value); });
   return {
     el,
-    set(min, max, value, unit, reading = value) {
+    set(min, max, value, reading) {
       if (+input.min !== min) input.min = min;
       if (+input.max !== max) input.max = max;
-      input.step = 'any';
       if (!held.has(id)) input.value = value;
-      out.textContent = round(reading) + unit;
-      lo.textContent = round(min) + unit;
-      hi.textContent = round(max) + unit;
+      out.textContent = reading;
+      paint();
     },
   };
 }
 
 const jointSliders = {}, footSliders = [];
 const liveBox = h('div', { className: 'live stack' });
-const moveBox = h('div', { className: 'moves' });
+const tempo = slider('tempo', 'Tempo', v => sendLatest('set_tempo', { value: v }));
 const stopBtn = h('button', { onclick: () => send('stop') }, 'Stop move');
-const tempoOut = h('output');
-const tempo = h('input', { type: 'range', id: 'tempo', min: 0.25, max: 1.5, step: 0.05, value: 1, oninput: e => { sendLatest('set_tempo', { value: +e.target.value }); } });
-tempo.addEventListener('pointerdown', () => held.add('tempo'));
-tempo.addEventListener('change', () => held.delete('tempo'));
+const ratioNote = h('p', { className: 'small soft' });
+
+// Each icon is the move's real foot path, all drawn to one scale so big moves look big.
+const moveCards = {};
+function buildDock() {
+  for (const m of state.moves) {
+    const pts = outlines[m.key], xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '-44 -28 88 56');
+    // Forward is to the left, the same way round as the 3D view.
+    svg.innerHTML = `<path d="M${pts.map(([x, y]) => `${mx - x} ${my - y}`).join('L')}Z"/><circle r="5"/>`;
+    const note = h('small'), dot = svg.querySelector('circle');
+    const el = h('button', { className: 'move', title: m.desc, onclick: () => { askLive = false; state.move?.key === m.key ? send('stop') : send('play', { move: m.key }); } }, svg, h('span', {}, m.label), note);
+    moveCards[m.key] = { el, note, at(u) { const [x, y] = pts[Math.floor(u * pts.length) % pts.length]; dot.setAttribute('cx', mx - x); dot.setAttribute('cy', my - y); } };
+    $('dock').append(el);
+  }
+}
 
 function buildDrive() {
-  const foot = [['Forward', -100, 100], ['Outward', -70, 70], ['Height', -180, -60]];
+  buildDock();
+  const foot = [['Forward', -100, 100], ['Outward', -70, 70], ['Height', -178, -60]];
   foot.forEach(([label], i) => footSliders.push(slider('foot' + i, label, v => {
-    const p = footGoal = footGoal.with(i, v);
+    const p = footGoal = footGoal.with(i, i === 1 ? v + geo.abd_offset : v);
     sendLatest('set_foot', { x: p[0], y: p[1], z: p[2] });
   })));
   footSliders.ranges = foot.map(f => f.slice(1));
@@ -230,11 +285,10 @@ function buildDrive() {
     jointSliders[j.name] = slider('j-' + j.name, j.name === 'knee' ? 'Knee bend' : j.label, v => sendLatest('set_angle', { joint: j.name, angle: j.name === 'knee' ? v * bend : v }));
   }
   $('drive').append(liveBox,
-    h('section', { className: 'stack' }, h('div', { className: 'row', style: 'justify-content:space-between' }, h('h2', {}, 'Moves'),
-      h('div', { className: 'row' }, stopBtn, h('button', { onclick: () => send('home') }, 'Stand'))), moveBox,
-      h('div', { className: 'slider' }, h('label', { htmlFor: 'tempo' }, 'Tempo'), tempoOut, tempo)),
-    h('section', { className: 'stack' }, h('h2', {}, 'Joints'), Object.values(jointSliders).map(s => s.el)),
-    h('section', { className: 'stack' }, h('h2', {}, 'Foot position'), footSliders.map(s => s.el)));
+    h('section', { className: 'stack' }, h('h2', {}, 'Joints'), Object.values(jointSliders).map(s => s.el), ratioNote),
+    h('section', { className: 'stack' }, h('h2', {}, 'Foot'), footSliders.map(s => s.el)),
+    h('section', { className: 'stack' }, h('h2', {}, 'Moves'), tempo.el,
+      h('div', { className: 'row' }, h('button', { onclick: () => send('home') }, 'Stand'), stopBtn)));
 }
 
 function renderLive() {
@@ -246,37 +300,44 @@ function renderLive() {
     kids = [h('p', {}, h('b', {}, 'Screen only. '), 'Everything here moves the model. Finish Setup to drive the real leg.'), partly && h('p', {}, 'Release the servos to use the model.')];
   } else if (!askLive) {
     kids = [h('p', {}, h('b', {}, 'Screen only. '), 'The real servos are off.'),
-      h('div', { className: 'row' }, h('button', { className: 'power', disabled: !state.connected, onclick: () => { askLive = true; send('show_start'); } }, 'Go live'))];
+      h('div', { className: 'row' }, h('button', { className: 'hot', disabled: !state.connected, onclick: () => { askLive = true; send('show_start'); } }, 'Go live'))];
   } else {
     kids = [h('p', {}, 'The real leg will snap to the pose on screen at full speed. Move it close to that pose by hand, then get your fingers clear.'),
-      h('div', { className: 'row' }, h('button', { className: 'power', onclick: () => { askLive = false; send('go_live'); } }, 'Power all three'),
+      h('div', { className: 'row' }, h('button', { className: 'hot', onclick: () => { askLive = false; send('go_live'); } }, 'Power all three'),
         h('button', { onclick: () => { askLive = false; } }, 'Not yet'))];
   }
   liveBox.replaceChildren(...kids.filter(Boolean));
 }
 
 function renderMoves() {
-  moveBox.replaceChildren(...state.moves.map(m => h('button', {
-    className: state.move?.key === m.key ? 'playing' : '', disabled: !m.ok, onclick: () => { askLive = false; send('play', { move: m.key }); },
-  }, h('b', {}, m.label), h('span', { className: 'small soft' }, m.ok ? m.desc + (m.scale < 1 ? `, at ${round(m.scale * 100)}% size to fit` : '') : 'Out of range: ' + m.why))));
+  for (const m of state.moves) {
+    const c = moveCards[m.key], playing = state.move?.key === m.key;
+    c.el.className = 'move' + (playing ? ' playing' : '') + (m.ok ? '' : ' off');
+    c.el.setAttribute('aria-pressed', playing);
+    c.note.textContent = playing ? 'Tap to stop' : !m.ok ? 'Out of range' : m.scale < 1 ? `${round(m.scale * 100)}% size` : '';
+  }
   stopBtn.disabled = !state.move;
 }
 
-let footGoal = [0, 0, -130];
+let footGoal = [0, geo.abd_offset, -130];
 function updateDrive() {
   for (const j of state.joints) {
     const [lo, hi] = ends(j);
-    jointSliders[j.name].set(lo, hi, shown(j.name, j.target), '°', shown(j.name, j.angle));
+    jointSliders[j.name].set(lo, hi, shown(j.name, j.target), round(shown(j.name, j.angle)) + '°');
   }
   if (![...held].some(k => k.startsWith('foot')) && !queue.set_foot?.busy) footGoal = [...state.foot];
-  footSliders.forEach((s, i) => s.set(...footSliders.ranges[i], state.foot[i], ' mm'));
-  if (!held.has('tempo')) tempo.value = state.tempo;
+  footSliders.forEach((s, i) => {
+    const v = i === 1 ? outward(state.foot[1]) : state.foot[i];
+    s.set(...footSliders.ranges[i], v, round(v) + ' mm');
+  });
   const cap = state.moves.find(m => m.key === state.move?.key)?.maxTempo ?? Infinity;
-  tempoOut.textContent = Math.min(state.tempo, cap).toFixed(2) + '×' + (state.tempo > cap ? ' (servo speed limit)' : '');
+  tempo.set(0.25, 1.5, state.tempo, (state.tempo > cap ? 'Servo limit ' : '') + Math.min(state.tempo, cap).toFixed(2) + '×');
+  ratioNote.textContent = `Through the pushrod, 1° at the knee servo turns the knee ${state.ratio.toFixed(2)}° here.`;
+  if (state.move) moveCards[state.move.key].at(state.move.u);
 }
 
 // ---- every update from the Pi ----
-let lastSetup, lastLive, lastMoves, lastPower, shownPose = null;
+let lastSetup, lastLive, lastMoves, lastPower, lastLimits, shownPose = null;
 const changed = (a, b) => JSON.stringify(a) !== b;
 
 function update(s) {
@@ -287,15 +348,15 @@ function update(s) {
 
 function drawPage() {
   const s = state, on = s.joints.filter(j => j.powered);
-  const setupKey = [picked, hornOn[picked], s.connected, s.ready, s.joints.map(j => [j.powered, j.calibrated, j.hasRef, j.min, j.max, j.channel])];
+  const setupKey = [picked, hornOn[picked], s.connected, s.ready, s.pushrod, s.joints.map(j => [j.powered, j.calibrated, j.hasRef, j.min, j.max, j.channel])];
   if (changed(setupKey, lastSetup)) { lastSetup = JSON.stringify(setupKey); renderSetup(); }
   const liveKey = [s.live, s.ready, askLive, s.connected, on.length];
   if (changed(liveKey, lastLive)) { lastLive = JSON.stringify(liveKey); renderLive(); }
-  const movesKey = [s.moves, s.move];
+  const movesKey = [s.moves, s.move?.key];
   if (changed(movesKey, lastMoves)) { lastMoves = JSON.stringify(movesKey); renderMoves(); }
   updateDrive();
   const pj = s.joints.find(j => j.name === picked);
-  if ($('pulse')) $('pulse').textContent = `Pulse ${round(pj.us)} µs` + (pj.moving ? ', moving' : '') + '. 5 µs is about 0.75° at the servo.';
+  if ($('pulse')) $('pulse').textContent = `${round(pj.us)} µs` + (pj.moving ? ', moving' : '') + '. 5 µs is about 0.75° at the servo.';
 
   $('release').hidden = !on.length;
   $('status').className = !s.connected ? 'bad' : on.length ? 'hot' : '';
@@ -310,16 +371,17 @@ function drawPage() {
     $('banner').lastElementChild.onclick = () => send(s.fault ? 'connect' : 'dismiss');
   }
 
-  $('readout').replaceChildren(...[
-    ['Foot', `${s.foot.map(round).join(', ')} mm`],
-    ['Knee servo', `${round(s.horn)}°`],
-    ['Knee per servo degree', s.ratio.toFixed(2) + '°'],
-  ].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))));
-
   if (!view) return;
   const typing = tab === 'setup' && setupStep(pj) === 3 && Number.isFinite(typed[picked]);
   shownPose = s.joints.map(j => typing && j.name === picked ? shown(j.name, typed[picked]) : j.angle);
   view.addTrail(s.foot);
+  for (const t of tags) {
+    const i = s.joints.findIndex(j => j.name === t.name);
+    t.value.textContent = i < 0 ? [s.foot[0], outward(s.foot[1]), s.foot[2]].map(round).join(', ') + ' mm' : round(shown(t.name, shownPose[i])) + '°';
+  }
+  const limits = Object.fromEntries(s.joints.map(j => [j.name, j.limits]));
+  if (s.rod !== view.rodLen) view.setRod(s.rod);
+  if (changed(limits, lastLimits)) { lastLimits = JSON.stringify(limits); view.setLimits(limits); }
   const power = Object.fromEntries(s.joints.map(j => [j.name, j.powered]));
   if (changed(power, lastPower)) { lastPower = JSON.stringify(power); view.setPower(power); }
 }

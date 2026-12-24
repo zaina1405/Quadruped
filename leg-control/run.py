@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 from legctl.engine import Engine, Refused
+from legctl.moves import outlines
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
@@ -42,6 +43,8 @@ def make_handler(engine, stopping):
                 return self.events()
             if path == "/geometry":
                 return self.reply(200, engine.leg.g)
+            if path == "/outlines":
+                return self.reply(200, outlines())
             full = os.path.realpath(os.path.join(WEB, path.lstrip("/") or "index.html"))
             if not full.startswith(WEB + os.sep) or not os.path.isfile(full):
                 return self.reply(404, {"error": "Not found"})

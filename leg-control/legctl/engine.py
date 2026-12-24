@@ -49,6 +49,7 @@ class Engine:
     def __init__(self, root, simulate=False):
         self.root = root
         self.lock = threading.RLock()
+        self.pushrod = None                      # measured [length, sideways offset], ball centre to ball centre
         self.leg = Leg.load(os.path.join(root, "geometry.json"))
         with open(os.path.join(root, "servo.json")) as f:
             self.servo = json.load(f)
@@ -73,6 +74,9 @@ class Engine:
         if os.path.exists(self.cal_path):
             with open(self.cal_path) as f:
                 data = json.load(f)
+            if data.get("pushrod"):
+                self._use_pushrod(data["pushrod"])
+            data.pop("pushrod", None)
             for n, saved in data.items():
                 for k in Joint.SAVED:
                     setattr(self.joints[n], k, saved.get(k, getattr(self.joints[n], k)))
@@ -83,15 +87,21 @@ class Engine:
     def _save(self):
         tmp = self.cal_path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({n: {k: getattr(j, k) for k in Joint.SAVED} for n, j in self.joints.items()}, f, indent=2)
+            data = {n: {k: getattr(j, k) for k in Joint.SAVED} for n, j in self.joints.items()}
+            json.dump(dict(data, pushrod=self.pushrod), f, indent=2)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.cal_path)
 
+    def _use_pushrod(self, pushrod):
+        length, sideways = pushrod
+        self.leg = Leg(self.leg.g, math.sqrt(length ** 2 - sideways ** 2))
+        self.pushrod = [length, sideways]
+
     def _fill_nominal(self, j):
         """A made-up but sensible calibration, for simulation and on-screen preview only."""
         j.ref_us, j.ref_angle, j.dir = 1500.0, self.ref_pose(j.name), 1
-        span = {"abd": (-40, 40), "hip": (-30, 100), "knee": (self.leg.knee_min + 3, self.leg.knee_max - 3)}[j.name]
+        span = {"abd": (-40, 40), "hip": (-30, 90), "knee": self.leg.ranges["knee"]}[j.name]
         ends = [self._us(j, a) for a in span]
         j.min_us, j.max_us = min(ends), max(ends)
 
@@ -394,7 +404,7 @@ class Engine:
         """The leg is at `angle` right now, and a longer pulse moves it in direction `dir`."""
         j = self._powered_joint(joint)
         angle, us = float(angle), self._settled(j)
-        lo, hi = (self.leg.knee_min, self.leg.knee_max) if joint == "knee" else (-120.0, 120.0)
+        lo, hi = self.leg.ranges[joint]
         if not lo <= angle <= hi:
             raise Refused("That angle isn't possible for this joint (%.0f° to %.0f°)."
                           % tuple(sorted(abs(a) if joint == "knee" else a for a in (lo, hi))))
@@ -416,11 +426,26 @@ class Engine:
             raise Refused("Unknown limit.")
         if other is not None and (other - us if end == "min" else us - other) < MIN_LIMIT_SPAN:
             raise Refused("The two ends are too close together, or swapped.")
-        if joint == "knee":
-            horn = self._drive("knee", j.ref_angle) + (us - j.ref_us) / (j.dir * self.upd)
-            if not self.leg.horn_min <= horn <= self.leg.horn_max:
-                raise Refused("The CAD linkage can't reach this far, so the direction or the angle you entered is probably off.")
+        lo, hi = sorted(self._us(j, a) for a in self.leg.ranges[joint])
+        if not lo - 1 <= us <= hi + 1:
+            sign = self.leg.sign if joint == "knee" else 1
+            raise Refused("In the CAD, parts touch past %.0f° to %.0f°. Come back a little. If the leg looks well inside that, "
+                          "redo the angle and direction." % tuple(sorted(a * sign for a in self.leg.ranges[joint])))
         setattr(j, end + "_us", us)
+        self._changed()
+
+    def set_pushrod(self, length, sideways):
+        """Real pushrod, ball centre to ball centre, and how far apart sideways those centres sit."""
+        if self.joints["knee"].powered:
+            raise Refused("Release the knee servo before changing the pushrod.")
+        length, sideways = float(length), float(sideways)
+        if not 0 <= sideways < length:
+            raise Refused("The sideways distance has to be smaller than the length.")
+        seen = math.sqrt(length ** 2 - sideways ** 2)
+        if not 48 <= seen <= 65:
+            raise Refused("That makes the pushrod %.0f mm long from the side, and this linkage needs 48 to 65. Check both numbers." % seen)
+        self._halt_move_only()
+        self._use_pushrod([length, sideways])
         self._changed()
 
     def reset_joint(self, joint):
@@ -492,7 +517,7 @@ class Engine:
         self.notice = None
 
     COMMANDS = ("connect power_joint go_live show_start release jog set_channel set_reference mark_limit "
-                "reset_joint set_angle set_foot home play stop set_tempo ping dismiss").split()
+                "set_pushrod reset_joint set_angle set_foot home play stop set_tempo ping dismiss").split()
 
     def command(self, name, args):
         if name not in self.COMMANDS:
@@ -542,9 +567,10 @@ class Engine:
             return {
                 "sim": self.simulate, "connected": self.board is not None, "fault": self.fault,
                 "notice": self.notice, "joints": joints, "horn": round(self.leg.horn_from_knee(knee), 2),
+                "pushrod": self.pushrod, "rod": round(self.leg.rod_len, 2),
                 "ratio": round(self.leg.linkage_ratio(knee), 2),
                 "foot": [round(c, 1) for c in self.leg.foot(abd, hip, knee)],
                 "live": all(j.powered and j.calibrated for j in self.joints.values()),
                 "ready": all(j.calibrated for j in self.joints.values()),
-                "move": m and {"key": m["key"], "stopping": m["stopping"]}, "tempo": self.tempo, "moves": moves,
+                "move": m and {"key": m["key"], "stopping": m["stopping"], "u": round(m["u"], 3)}, "tempo": self.tempo, "moves": moves,
             }

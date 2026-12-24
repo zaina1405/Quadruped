@@ -35,18 +35,35 @@ class Kinematics(unittest.TestCase):
         self.leg = Leg.load(os.path.join(ROOT, "geometry.json"))
 
     def test_matches_original_simulator(self):
-        # (x, z) -> hip, knee, knee servo; produced by the HTML simulator's own JavaScript
+        """Same math as the HTML simulator, checked with the dimensions it used."""
+        old = Leg(dict(self.leg.g, thigh=87.04, shank=95.11, abd_offset=0, knee_servo_shaft=[302.2, -3.5],
+                       knee_joint=[342.7, -44.5], horn_tip=[342, 0], crank_tip=[373.6, -43.8],
+                       ranges=dict(self.leg.g["ranges"], knee=[-150, 0])))
+        # (x, z) -> hip, knee, knee servo; produced by the simulator's own JavaScript
         ref = {(0, -75): (71.44, -131.62, -25.58), (0, -130): (47.01, -89.04, 0.72),
                (0, -180): (9.21, -17.64, 54.27), (-90, -130): (-3.44, -59.60, 23.37),
                (35, -112): (70.33, -99.92, -7.18), (-35, -130): (29.64, -84.79, 3.90)}
         for (x, z), want in ref.items():
-            _, hip, knee = self.leg.joints(x, self.leg.offset, z)
-            for got, w in zip((hip, knee, self.leg.horn_from_knee(knee)), want):
+            _, hip, knee = old.joints(x, 0, z)
+            for got, w in zip((hip, knee, old.horn_from_knee(knee)), want):
                 self.assertAlmostEqual(got, w, delta=0.01)
 
-    def test_round_trips_with_a_hip_offset(self):
-        self.leg.offset = 23.0
-        for p in [(10, 5, -130), (-40, 50, -120), (60, -20, -100)]:
+    def test_matches_cad_linkage_table(self):
+        # knee -> horn, worked out separately from the Fusion measurements
+        table = {-110: 35.9, -100: 42.7, -90: 50.0, -80: 57.7, -70: 65.5, -60: 73.3, -50: 81.1, -40: 88.7, -30: 96.1, -20: 103.1, -10: 109.4}
+        zero = self.leg.horn_from_knee(-90)
+        for knee, horn in table.items():
+            self.assertAlmostEqual(self.leg.horn_from_knee(knee) - zero, horn - 50.0, delta=0.12)
+
+    def test_every_plausible_pushrod_works(self):
+        for rod in range(48, 66):
+            leg = Leg(self.leg.g, rod)
+            print(rod, leg.knee_min, leg.knee_max, round(leg.horn_max - leg.horn_min, 1)) if os.environ.get("SHOW") else None
+            self.assertLess(leg.knee_min, -100)
+            self.assertGreater(leg.knee_max, -30)
+
+    def test_round_trips(self):
+        for p in [(10, 5, -130), (-40, 90, -120), (60, 30, -100)]:
             self.assertLess(math.dist(self.leg.foot(*self.leg.joints(*p)), p), 1e-6)
 
     def test_linkage_inverse(self):
@@ -99,7 +116,7 @@ class EngineCase(unittest.TestCase):
             total -= d
         self.run_for(8)
 
-    def calibrate(self, dirs=(1, 1, 1), spans=((-250, 250), (-300, 330), (-190, 380))):
+    def calibrate(self, dirs=(1, 1, 1), spans=((-250, 250), (-300, 290), (-125, 390))):
         for n, d, (lo, hi) in zip(JOINTS, dirs, spans):
             self.e.command("power_joint", {"joint": n, "center": True})
             self.run_for(0.1)
@@ -127,7 +144,7 @@ class Uncalibrated(EngineCase):
         self.e.command("power_joint", {"joint": "hip", "center": True})
         self.run_for(1)
         self.assertEqual(self.e.board.out, {1: 1500.0})
-        for cmd, args in (("play", {"move": "wave"}), ("set_foot", {"x": 0, "y": 0, "z": -120}), ("home", {})):
+        for cmd, args in (("play", {"move": "wave"}), ("set_foot", {"x": 0, "y": 46, "z": -120}), ("home", {})):
             with self.assertRaises(Refused):
                 self.e.command(cmd, args)
 
@@ -184,14 +201,14 @@ class Calibrated(EngineCase):
         self.check_log(self.e.servo["move_speed"])
 
     def test_foot_goes_where_asked(self):
-        self.e.command("set_foot", {"x": 20, "y": 10, "z": -125})
+        self.e.command("set_foot", {"x": 20, "y": 56, "z": -125})
         self.run_for(5)
-        self.assertLess(math.dist(self.e.state()["foot"], (20, 10, -125)), 0.2)
+        self.assertLess(math.dist(self.e.state()["foot"], (20, 56, -125)), 0.2)
         self.check_log(self.e.servo["slider_speed"])
 
     def test_out_of_range_request_names_the_joint(self):
         with self.assertRaisesRegex(Refused, "abduction"):
-            self.e.command("set_foot", {"x": 0, "y": 110, "z": -80})
+            self.e.command("set_foot", {"x": 0, "y": 150, "z": -60})
 
     def test_nan_is_refused(self):
         for cmd, a in (("set_foot", {"x": math.nan, "y": 0, "z": -130}), ("set_angle", {"joint": "hip", "angle": math.inf}),
@@ -200,7 +217,7 @@ class Calibrated(EngineCase):
                 self.e.command(cmd, a)
 
     def test_release_and_return(self):
-        self.e.command("set_foot", {"x": 20, "y": 10, "z": -125})
+        self.e.command("set_foot", {"x": 20, "y": 56, "z": -125})
         self.run_for(4)
         before = dict(self.e.board.out)
         self.e.command("release", {})
@@ -224,6 +241,16 @@ class Calibrated(EngineCase):
         self.e.board.ok = False
         with self.assertRaises(BoardError):
             self.run_for(1.5)
+
+    def test_pushrod_is_kept_and_checked(self):
+        with self.assertRaises(Refused):
+            self.e.command("set_pushrod", {"length": 60, "sideways": 25})       # knee is powered
+        self.e.command("release", {})
+        with self.assertRaises(Refused):
+            self.e.command("set_pushrod", {"length": 90, "sideways": 10})
+        self.e.command("set_pushrod", {"length": 60, "sideways": 25})
+        self.e = self.engine()
+        self.assertAlmostEqual(self.e.leg.rod_len, 54.54, delta=0.01)
 
     def test_calibration_survives_restart(self):
         old = {n: [getattr(j, k) for k in j.SAVED] for n, j in self.e.joints.items()}

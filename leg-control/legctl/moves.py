@@ -22,7 +22,7 @@ def gait(duty, step, lift):
 
 def wave(u):
     """Paw held up and out in front, swinging side to side twice per cycle."""
-    return 72, 26 * sin(4 * pi * u), 48 + 6 * cos(4 * pi * u)
+    return 60, 28 * sin(4 * pi * u), 34 + 5 * cos(4 * pi * u)
 
 
 def bounce(u):
@@ -30,7 +30,7 @@ def bounce(u):
 
 
 def circle(u):
-    return 26 * sin(2 * pi * u), 0, 22 * (1 - cos(2 * pi * u))
+    return 22 * sin(2 * pi * u), 0, 18 * (1 - cos(2 * pi * u))
 
 
 def sway(u):
@@ -54,3 +54,14 @@ MOVES = {
     "circle": ("Circle", "Smooth hip and knee test", 1.6, circle),
     "sway": ("Sway", "Side to side, tests the abduction servo", 1.8, sway),
 }
+
+
+def outlines(points=48):
+    """Each move's foot path as seen from its busiest side, for the icons on the page."""
+    out = {}
+    for key, (_, _, _, path) in MOVES.items():
+        pts = [path(i / points) for i in range(points)]
+        spread = [max(p[a] for p in pts) - min(p[a] for p in pts) for a in (0, 1)]
+        across = 1 if spread[1] > spread[0] else 0
+        out[key] = [[round(p[across], 1), round(p[2], 1)] for p in pts]
+    return out

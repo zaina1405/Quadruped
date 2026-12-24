@@ -40,7 +40,8 @@ class Leg:
     # point, where a tiny servo move swings the knee a lot (or it can flip through).
     MIN_SLOPE = 0.15
 
-    def __init__(self, geometry):
+    def __init__(self, geometry, rod=None):
+        """`rod` is the pushrod's length as seen in the side view. Default: the gap drawn in CAD."""
         g = self.g = geometry
         self.L1, self.L2 = g["thigh"], g["shank"]
         self.offset = g["abd_offset"]
@@ -49,11 +50,13 @@ class Leg:
         self.H0, self.C0 = g["horn_tip"], g["crank_tip"]
         self.phi0 = g["cad_knee_angle"]
         self.horn_len = math.dist(self.H0, self.S)
-        self.rod_len = math.dist(self.H0, self.C0)
+        self.drawn_rod = math.dist(self.H0, self.C0)
+        self.rod_len = rod or self.drawn_rod
         self._branch = _cross(_sub(self.C0, self.S), _sub(self.H0, self.S)) > 0
         h0 = _sub(self.H0, self.S)
         self._th0 = math.degrees(math.atan2(h0[1], h0[0]))
-        self.knee_min, self.knee_max = self._usable_knee_range()
+        self.ranges = {n: tuple(r) for n, r in g["ranges"].items()}      # where the CAD parts stay clear
+        self.knee_min, self.knee_max = self.ranges["knee"] = self._usable_knee_range()
         ends = (self.horn_from_knee(self.knee_min), self.horn_from_knee(self.knee_max))
         self.horn_min, self.horn_max = min(ends), max(ends)
         self._rising = ends[1] > ends[0]
@@ -80,14 +83,14 @@ class Leg:
         return _wrap(math.degrees(math.atan2(tip[1], tip[0])) - self._th0)
 
     def _usable_knee_range(self):
-        """Walk out from the CAD pose until the linkage nears a dead point or the leg straightens."""
-        lo_stop, hi_stop = (-165.0, 0.0) if self.sign < 0 else (0.0, 165.0)
+        """Walk out from the CAD pose until the parts touch or the linkage nears a dead point."""
+        lo_stop, hi_stop = self.ranges["knee"]
         step = 0.25
         start_slope = self.horn_from_knee(self.phi0 + step) - self.horn_from_knee(self.phi0)
 
         def walk(direction, stop):
             k = self.phi0
-            while (stop - k) * direction > step:
+            while (stop - k) * direction >= step:
                 nxt = k + direction * step
                 try:
                     slope = (self.horn_from_knee(nxt) - self.horn_from_knee(k)) * direction
