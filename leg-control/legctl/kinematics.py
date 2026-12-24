@@ -41,7 +41,7 @@ class Leg:
     MIN_SLOPE = 0.15
 
     def __init__(self, geometry, rod=None):
-        """`rod` is the pushrod's length as seen in the side view. Default: the gap drawn in CAD."""
+        """`rod` is the pushrod's length as seen in the side view. Default: worked out from geometry.json."""
         g = self.g = geometry
         self.L1, self.L2 = g["thigh"], g["shank"]
         self.offset = g["abd_offset"]
@@ -50,8 +50,7 @@ class Leg:
         self.H0, self.C0 = g["horn_tip"], g["crank_tip"]
         self.phi0 = g["cad_knee_angle"]
         self.horn_len = math.dist(self.H0, self.S)
-        self.drawn_rod = math.dist(self.H0, self.C0)
-        self.rod_len = rod or self.drawn_rod
+        self.rod_len = rod or math.sqrt(g["pushrod_length"] ** 2 - g["pushrod_sideways"] ** 2)
         self._branch = _cross(_sub(self.C0, self.S), _sub(self.H0, self.S)) > 0
         h0 = _sub(self.H0, self.S)
         self._th0 = math.degrees(math.atan2(h0[1], h0[0]))

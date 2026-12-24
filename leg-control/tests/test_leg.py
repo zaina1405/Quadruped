@@ -38,7 +38,7 @@ class Kinematics(unittest.TestCase):
         """Same math as the HTML simulator, checked with the dimensions it used."""
         old = Leg(dict(self.leg.g, thigh=87.04, shank=95.11, abd_offset=0, knee_servo_shaft=[302.2, -3.5],
                        knee_joint=[342.7, -44.5], horn_tip=[342, 0], crank_tip=[373.6, -43.8],
-                       ranges=dict(self.leg.g["ranges"], knee=[-150, 0])))
+                       ranges=dict(self.leg.g["ranges"], knee=[-150, 0])), math.dist((342, 0), (373.6, -43.8)))
         # (x, z) -> hip, knee, knee servo; produced by the simulator's own JavaScript
         ref = {(0, -75): (71.44, -131.62, -25.58), (0, -130): (47.01, -89.04, 0.72),
                (0, -180): (9.21, -17.64, 54.27), (-90, -130): (-3.44, -59.60, 23.37),
@@ -51,9 +51,12 @@ class Kinematics(unittest.TestCase):
     def test_matches_cad_linkage_table(self):
         # knee -> horn, worked out separately from the Fusion measurements
         table = {-110: 35.9, -100: 42.7, -90: 50.0, -80: 57.7, -70: 65.5, -60: 73.3, -50: 81.1, -40: 88.7, -30: 96.1, -20: 103.1, -10: 109.4}
-        zero = self.leg.horn_from_knee(-90)
+        drawn = Leg(self.leg.g, 53.91)
         for knee, horn in table.items():
-            self.assertAlmostEqual(self.leg.horn_from_knee(knee) - zero, horn - 50.0, delta=0.12)
+            self.assertAlmostEqual(drawn.horn_from_knee(knee), horn - 50.0, delta=0.12)
+        real = {-118: 41.5, -90: 59.0, -60: 81.4, -30: 104.8, -10: 119.5}       # 65 mm rod, 26 mm sideways
+        for knee, horn in real.items():
+            self.assertAlmostEqual(self.leg.horn_from_knee(knee), horn - 50.0, delta=0.12)
 
     def test_every_plausible_pushrod_works(self):
         for rod in range(48, 66):
@@ -116,7 +119,7 @@ class EngineCase(unittest.TestCase):
             total -= d
         self.run_for(8)
 
-    def calibrate(self, dirs=(1, 1, 1), spans=((-250, 250), (-300, 290), (-125, 390))):
+    def calibrate(self, dirs=(1, 1, 1), spans=((-250, 250), (-300, 290), (-115, 395))):
         for n, d, (lo, hi) in zip(JOINTS, dirs, spans):
             self.e.command("power_joint", {"joint": n, "center": True})
             self.run_for(0.1)

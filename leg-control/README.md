@@ -41,7 +41,8 @@ If another program on the Pi also uses this servo board, stop it first. Two prog
   That is the real emergency stop.
 - The knee linkage only uses about 80° of its servo's 300° travel. Without limits, that servo can push the shank
   into the thigh.
-- The pushrod isn't in the CAD. Measure it on the real leg and enter it in Setup, under Knee.
+- The pushrod isn't in the CAD. Its 65 mm length was measured, but the sideways distance between its two balls is still
+  an estimate. Measure that and enter it in Setup, under Knee.
 
 Setup saves to `calibration.json`, which stays on the Pi and out of git. Redo a servo's setup whenever its horn
 comes off.

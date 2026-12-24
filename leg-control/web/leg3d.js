@@ -148,7 +148,7 @@ export class Leg3D {
     this.hornVec = rot(sub(g.horn_tip, g.knee_servo_shaft), -g.cad_thigh_angle);
     this.crankVec = rot(sub(g.crank_tip, g.knee_joint), -g.cad_knee_angle - g.cad_thigh_angle);
     this.hornLen = Math.hypot(...this.hornVec);
-    this.rodLen = Math.hypot(...sub(g.horn_tip, g.crank_tip));
+    this.rodLen = Math.sqrt(g.pushrod_length ** 2 - g.pushrod_sideways ** 2);
     horn.position.set(this.S[0], 0, this.S[1]);
 
     this.add(part('servo_knee', hip, this.servoMat.knee), new T.BoxGeometry(21, 34, 40), this.servoMat.knee, this.S[0], -9, this.S[1] + 9);

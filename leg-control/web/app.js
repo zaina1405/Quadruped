@@ -126,11 +126,11 @@ const GUIDE = {
 
 // The pushrod isn't in the CAD, so its size has to come off the real leg.
 function pushrodForm() {
-  const [length, sideways] = state.pushrod ?? ['', ''];
+  const [length, sideways] = state.pushrod ?? [geo.pushrod_length, geo.pushrod_sideways];
   const a = h('input', { id: 'rodLen', type: 'number', step: 'any', value: length }), b = h('input', { id: 'rodSide', type: 'number', step: 'any', value: sideways });
   return h('section', { className: 'live stack' },
     h('h2', {}, 'Pushrod'),
-    h('p', { className: 'small soft' }, state.pushrod ? `Seen from the side it is ${state.rod.toFixed(1)} mm long.` : `Not measured yet, so the app uses the ${state.rod.toFixed(1)} mm gap drawn in CAD. The knee angle will be a little off until you measure it.`),
+    h('p', { className: 'small soft' }, state.pushrod ? `Seen from the side it is ${state.rod.toFixed(1)} mm long.` : 'The sideways distance is an estimate from the CAD. Measure it and save it here, and the knee angle gets more accurate.'),
     h('div', { className: 'row between' }, h('label', { htmlFor: 'rodLen' }, 'Length, ball centre to ball centre'), h('span', {}, a, ' mm')),
     h('div', { className: 'row between' }, h('label', { htmlFor: 'rodSide' }, 'Sideways distance between the balls'), h('span', {}, b, ' mm')),
     h('div', { className: 'row' }, h('button', { onclick: async () => {
