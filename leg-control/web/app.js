@@ -85,6 +85,7 @@ try {
     onFrame: placeTags,
     inset: () => small.matches ? { right: 0, bottom: 0 } : { right: 390, bottom: 150 },
   });
+  view.loadParts('leg.glb').catch(() => {});            // no CAD parts: keep the simple shapes
 } catch (e) {
   console.error(e);
   $('hint').textContent = "This browser can't show the 3D view. The controls still work.";

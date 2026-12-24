@@ -102,6 +102,7 @@ export class Leg3D {
     const print = this.mat('#c3c7ce', 1, 0.3), print2 = this.mat('#8d939d', 1, 0.28), steel = this.mat('#e4e7ec', 1, 0.16);
     const dark = this.mat('#4a4e57', 0.9, 0.42), rubber = this.mat('#17181b', 0, 0.75), standM = this.mat('#2b2d33', 0.7, 0.5);
     this.servoMat = {};
+    this.parts = {};
     for (const n of ['abd', 'hip', 'knee']) this.servoMat[n] = this.mat('#33363d', 0.5, 0.38);
 
     const root = this.root = new T.Group();
@@ -111,22 +112,34 @@ export class Leg3D {
     const floor = -(130 + g.foot_ball_r);
     this.buildFloor(root, floor);
 
-    // Test stand and servo bodies are stand-ins. The link lengths, pivots and hip offset are from CAD.
-    this.add(root, new T.BoxGeometry(110, 76, 7), standM, -88, -8, floor + 3.5);
-    this.add(root, new T.BoxGeometry(20, 24, -floor - 10), standM, -94, 0, (floor - 10) / 2);
-    this.add(root, new T.BoxGeometry(40, 21, 38), this.servoMat.abd, -84, 0, 9);
-
-    const abd = this.abdG = new T.Group();
+    const abd = this.abdG = new T.Group(), hip = this.hipG = new T.Group(), knee = this.kneeG = new T.Group();
+    const horn = this.hornG = new T.Group();               // +x runs along the horn
     root.add(abd);
-    this.pin(abd, 6, 26, steel, -52, 0, 0).rotation.z = Math.PI / 2;
-    this.add(abd, new T.BoxGeometry(6, 58, 34), dark, -38, 12, 0);
-    this.add(abd, new T.BoxGeometry(40, 38, 21), this.servoMat.hip, -15, g.abd_offset - 29, 0);
-
-    const hip = this.hipG = new T.Group();
     hip.position.y = g.abd_offset;
     abd.add(hip);
-    this.pin(hip, 10, 30, steel, 0, -4, 0);
-    this.bar(hip, [0, 0], [0, -g.thigh], 11, 9, 4, print);
+    knee.position.z = -g.thigh;
+    hip.add(knee, horn);
+
+    // Simple shapes for each part. loadParts() swaps in the real ones from leg.glb.
+    const part = (name, parent, material) => {
+      const group = new T.Group();
+      parent.add(group);
+      this.parts[name] = { group, material };
+      return group;
+    };
+    const base = part('base', root, standM);
+    this.add(base, new T.BoxGeometry(110, 76, 7), standM, -88, -8, floor + 3.5);
+    this.add(base, new T.BoxGeometry(20, 24, -floor - 10), standM, -94, 0, (floor - 10) / 2);
+    this.add(part('servo_abd', root, this.servoMat.abd), new T.BoxGeometry(40, 21, 38), this.servoMat.abd, -84, 0, 9);
+
+    const bracket = part('abd', abd, dark);
+    this.pin(bracket, 6, 26, steel, -52, 0, 0).rotation.z = Math.PI / 2;
+    this.add(bracket, new T.BoxGeometry(6, 58, 34), dark, -38, 12, 0);
+    this.add(part('servo_hip', abd, this.servoMat.hip), new T.BoxGeometry(40, 38, 21), this.servoMat.hip, -15, g.abd_offset - 29, 0);
+
+    const thigh = part('thigh', hip, print);
+    this.pin(thigh, 10, 30, steel, 0, -4, 0);
+    this.bar(thigh, [0, 0], [0, -g.thigh], 11, 9, 4, print);
 
     const hipCad = [g.knee_joint[0] - g.thigh * Math.sin(g.cad_thigh_angle * RAD),
                     g.knee_joint[1] + g.thigh * Math.cos(g.cad_thigh_angle * RAD)];
@@ -135,21 +148,25 @@ export class Leg3D {
     this.hornVec = rot(sub(g.horn_tip, g.knee_servo_shaft), -g.cad_thigh_angle);
     this.crankVec = rot(sub(g.crank_tip, g.knee_joint), -g.cad_knee_angle - g.cad_thigh_angle);
     this.hornLen = Math.hypot(...this.hornVec);
-    this.linkMat = this.mat('#ffffff', 1, 0.1);
+    this.rodLen = Math.hypot(...sub(g.horn_tip, g.crank_tip));
+    horn.position.set(this.S[0], 0, this.S[1]);
 
-    this.linkY = 15;
-    this.add(hip, new T.BoxGeometry(21, 34, 40), this.servoMat.knee, this.S[0], -9, this.S[1] + 9);
-    this.pin(hip, 5, 12, steel, this.S[0], 12, this.S[1]);
-    this.horn = this.bar(hip, this.S, [this.S[0] + this.hornLen, this.S[1]], 5, 3, this.linkY, steel);
-    this.setRod(Math.hypot(...sub(g.horn_tip, g.crank_tip)));
+    this.add(part('servo_knee', hip, this.servoMat.knee), new T.BoxGeometry(21, 34, 40), this.servoMat.knee, this.S[0], -9, this.S[1] + 9);
+    const arm = part('horn', horn, steel);
+    this.pin(arm, 5, 12, steel, 0, 12, 0);
+    this.bar(arm, [0, 0], [this.hornLen, 0], 5, 3, 15, steel);
+    const shank = part('shank', knee, print2);
+    this.pin(shank, 8, 26, steel, 0, 6, 0);
+    this.bar(shank, [0, 0], [0, -g.shank], 8, 8, 13, print2);
+    this.bar(shank, [0, 0], this.crankVec, 6, 5, 13, print2);
+    this.foot = part('foot', knee, rubber);
+    this.add(this.foot, new T.SphereGeometry(g.foot_ball_r, 36, 24), rubber, 0, 0, -g.shank);
 
-    const knee = this.kneeG = new T.Group();
-    knee.position.z = -g.thigh;
-    hip.add(knee);
-    this.pin(knee, 8, 26, steel, 0, 6, 0);
-    this.bar(knee, [0, 0], [0, -g.shank], 8, 8, 13, print2);
-    this.bar(knee, [0, 0], this.crankVec, 6, 5, 13, print2);
-    this.foot = this.add(knee, new T.SphereGeometry(g.foot_ball_r * F, 36, 24), rubber, 0, 0, -g.shank);
+    // Pushrod: a unit-long rod stretched between two balls. It isn't in the CAD, so it is always drawn.
+    const rodMat = this.mat('#ffffff', 1, 0.1);
+    this.rod = this.add(hip, new T.CylinderGeometry(2.2, 2.2, 1, 20), rodMat);
+    this.balls = [0, 1].map(() => this.add(hip, new T.SphereGeometry(4.6, 24, 16), rodMat));
+    this.rodY = [20, 20];                                   // horn end, shank end: distance out from the leg plane
 
     this.arcs = { hip: this.arc(abd, g.abd_offset, 0), knee: this.arc(hip, 0, -g.thigh) };
     this.anchors = { abd: [root, -84, 0, 28], hip: [hip, 0, 20, 0], knee: [knee, 0, 20, 0], foot: [knee, 0, 12, -g.shank] };
@@ -160,6 +177,21 @@ export class Leg3D {
     const line = new T.Line(this.trailGeo, new T.LineBasicMaterial({ vertexColors: true, transparent: true, blending: T.AdditiveBlending, depthTest: false, toneMapped: false }));
     line.frustumCulled = false;
     root.add(line);
+  }
+
+  // Swap the simple shapes for the real parts. Each node of leg.glb is named after a part and
+  // already sits in that part's own joint frame (tools/make_leg_glb.py does that).
+  async loadParts(url) {
+    const { scene } = await new T.GLTFLoader().loadAsync(url);
+    for (const node of [...scene.children]) {
+      const part = this.parts[node.name];
+      if (!part) continue;
+      part.group.clear();
+      node.traverse(m => { if (m.isMesh) { m.material = part.material; m.castShadow = m.receiveShadow = true; } });
+      part.group.add(node);
+      if (node.userData.rod_y !== undefined) this.rodY[node.name === 'horn' ? 0 : 1] = node.userData.rod_y;
+    }
+    this.pose = null;                                       // redraw the pushrod at its real width
   }
 
   // A round plinth with degree ticks, fading into the dark.
@@ -219,9 +251,7 @@ export class Leg3D {
   }
 
   setRod(length) {
-    this.rod?.removeFromParent();
     this.rodLen = length;
-    this.rod = this.bar(this.hipG, [0, 0], [length, 0], 3, 3, this.linkY + 5, this.linkMat);
     this.pose = null;
   }
 
@@ -233,9 +263,14 @@ export class Leg3D {
     this.hipG.rotation.y = -hip * RAD;
     this.kneeG.rotation.y = -knee * RAD;
     const h = rot(this.hornVec, this.hornAngle(knee)), c = rot(this.crankVec, knee);
-    const tip = [this.S[0] + h[0], this.S[1] + h[1]];
-    this.place(this.horn, this.S, tip, this.linkY);
-    this.place(this.rod, tip, [c[0], c[1] - this.geo.thigh], this.linkY + 5);
+    this.hornG.rotation.y = -Math.atan2(h[1], h[0]);
+    const a = new T.Vector3(this.S[0] + h[0], this.rodY[0], this.S[1] + h[1]);
+    const b = new T.Vector3(c[0], this.rodY[1], c[1] - this.geo.thigh);
+    this.balls[0].position.copy(a);
+    this.balls[1].position.copy(b);
+    this.rod.position.copy(a).add(b).multiplyScalar(0.5);
+    this.rod.scale.y = a.distanceTo(b);
+    this.rod.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), b.sub(a).normalize());
     this.dirty = true;
   }
 
@@ -280,12 +315,12 @@ export class Leg3D {
       const r = this.canvas.getBoundingClientRect();
       ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.camera);
     };
-    const over = e => { aim(e); return ray.intersectObject(this.foot).length > 0; };
+    const over = e => { aim(e); return ray.intersectObject(this.foot, true).length > 0; };
     // Capture phase, so a grab on the foot is claimed before OrbitControls sees it.
     this.canvas.addEventListener('pointerdown', e => {
       if (e.button || !over(e)) return;
       e.stopImmediatePropagation();
-      const centre = this.foot.getWorldPosition(new T.Vector3());
+      const centre = this.kneeG.localToWorld(new T.Vector3(0, 0, -this.geo.shank));
       const normal = new T.Vector3(0, 1, 0).transformDirection(this.hipG.matrixWorld);   // leg plane
       if (Math.abs(normal.dot(ray.ray.direction)) < 0.25) this.camera.getWorldDirection(normal);   // edge-on view
       plane.setFromNormalAndCoplanarPoint(normal, centre);
