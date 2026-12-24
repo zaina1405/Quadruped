@@ -1,0 +1,14 @@
+{
+  "_notes": "All mm and degrees, from the Fusion CAD via simulator/leg_ik.py. Edit here, restart the app. abd_offset is NOT MEASURED YET. knee_* points are CAD coordinates in the side view with the thigh at 45 degrees.",
+  "thigh": 87.04,
+  "shank": 95.11,
+  "foot_ball_r": 17.5,
+  "abd_offset": 0.0,
+  "knee_bend_sign": -1,
+  "knee_servo_shaft": [302.2, -3.5],
+  "knee_joint": [342.7, -44.5],
+  "horn_tip": [342.0, 0.0],
+  "crank_tip": [373.6, -43.8],
+  "cad_knee_angle": -90.0,
+  "cad_thigh_angle": 45.0
+}

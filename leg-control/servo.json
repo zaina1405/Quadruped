@@ -1,0 +1,13 @@
+{
+  "_notes": "Studica 75002 in standard mode: 500-2500 us across 300 degrees, 0.20 s per 60 degrees (300 deg/s) with no load at 6 V. Speeds are servo degrees per second and stay well below that because the leg is a load.",
+  "min_us": 500,
+  "max_us": 2500,
+  "center_us": 1500,
+  "travel_deg": 300,
+  "slider_speed": 60,
+  "move_speed": 200,
+  "jog_speed": 25,
+  "accel": 900,
+  "i2c_bus": 1,
+  "i2c_address": 64
+}
