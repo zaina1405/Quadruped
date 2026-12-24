@@ -6,7 +6,7 @@ const outward = y => y - geo.abd_offset;                 // shown from straight 
 const round = n => Math.round(n) || 0;                 // no "-0"
 
 let state = null, tab = null, picked = 'abd', askLive = false, widePulse = false;
-const hornOn = {}, typed = {}, direction = {};         // setup answers not yet sent, by joint
+let angleEdited = false;                               // the typed angle hasn't reached the Pi yet
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -108,19 +108,19 @@ const GUIDE = {
     off: 'Unscrew the horn from the abduction servo and pull it off the shaft, so the servo can turn without moving the leg.',
     fit: 'Hold the leg so it hangs straight down, seen from the front. Push the horn on in that position and screw it down.',
     ask: 'Lean from vertical, seen from the front. 0 is straight down, plus is away from the body.',
-    plus: 'Away from the body', minus: 'Toward the body',
+    plus: 'Away from the body', minus: 'Toward the body', high: 'farthest out', low: 'farthest in',
   },
   hip: {
     off: 'Unscrew the horn from the hip servo and pull it off the shaft, so the servo can turn without moving the leg.',
     fit: 'Hold the thigh about 45° forward (forward is the side the knee points to). Push the horn on in that position and screw it down.',
     ask: 'Thigh angle from straight down. Plus is forward, the side the knee points to.',
-    plus: 'Forward', minus: 'Backward',
+    plus: 'Forward', minus: 'Backward', high: 'farthest forward', low: 'farthest back',
   },
   knee: {
     off: 'Unscrew the horn from the knee servo and pull it off the shaft. Leave the pushrod attached to the horn.',
     fit: 'Bend the knee to a right angle. Push the horn on in that position and screw it down.',
     ask: 'Knee bend. 0 is a straight leg, 90 is a right angle. Measure the thigh and the shank with your phone and take the difference.',
-    plus: 'It straightens', minus: 'It bends more',
+    plus: 'It straightens', minus: 'It bends more', high: 'straightest', low: 'most bent',
   },
 };
 
@@ -139,26 +139,32 @@ function pushrodForm() {
     } }, 'Save pushrod')));
 }
 
-function jogger(name) {
+function jogger(name, wide = false) {
   const step = d => h('button', { onclick: () => send('jog', { joint: name, delta: d, wide: widePulse }), 'aria-label': `Move pulse by ${d} microseconds` }, (d > 0 ? '+' : '−') + Math.abs(d));
   return h('div', { className: 'stack' },
     h('div', { className: 'jog' }, [-50, -15, -5, 5, 15, 50].map(step)),
     h('p', { className: 'pulse small soft', id: 'pulse' }),
-    h('label', { className: 'pick small' },
+    wide && h('label', { className: 'pick small' },
       h('input', { type: 'checkbox', checked: widePulse, onchange: e => { widePulse = e.target.checked; } }),
       'Allow the full 500 to 2500 µs range'));
 }
 
 function setupStep(j) {
   if (j.calibrated) return 5;
-  if (j.hasRef) return 4;
-  if (!j.powered) return 1;
-  return hornOn[j.name] ? 3 : 2;
+  if (j.refOk) return 4;
+  if (j.hasRef) return 3;
+  return j.powered ? 2 : 1;
 }
 
 function renderSetup() {
   const j = state.joints.find(j => j.name === picked), guide = GUIDE[picked], step = setupStep(j);
-  const again = () => { hornOn[picked] = false; delete typed[picked]; delete direction[picked]; widePulse = false; };
+  const again = () => { widePulse = false; };
+  const joint = picked;
+  const flip = () => send('set_direction', { joint, dir: -(j.dir ?? 1) });
+  const powerAgain = () => [
+    h('p', {}, 'This servo is off. When you power it, it snaps back to where it was, so hold the leg near that position and keep your fingers clear.'),
+    h('div', { className: 'row' }, h('button', { className: 'hot', disabled: !state.connected, onclick: () => send('power_joint', { joint }) }, 'Power it again')),
+  ];
 
   const bodies = {
     1: () => {
@@ -176,53 +182,64 @@ function renderSetup() {
     2: () => [
       h('p', {}, 'Did the shaft stop by itself? If it keeps spinning, the servo is in continuous mode. Release it and switch it to standard mode with the Studica programmer.'),
       h('p', {}, guide.fit),
-      h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => { hornOn[picked] = true; } }, 'The horn is on')),
+      h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('set_here', { joint, angle: j.ref }) }, 'The horn is on')),
     ],
     3: () => {
-      typed[picked] ??= round(shown(picked, j.ref));
+      if (!j.powered) return powerAgain();
+      const field = h('input', { id: 'angle', type: 'number', step: 'any', value: round(shown(joint, j.angle)),
+        oninput: () => { angleEdited = true; if (inRange()) sendAngle(); }, onchange: () => { if (angleEdited || !inRange()) sendAngle(); } });
+      const inRange = () => { const v = shown(joint, field.valueAsNumber); return v >= j.cad[0] && v <= j.cad[1]; };
+      const sendAngle = async () => {
+        if (!Number.isFinite(field.valueAsNumber)) { toast('Type the angle first.'); return false; }
+        const ok = await send('set_here', { joint, angle: shown(joint, field.valueAsNumber) });
+        if (ok) angleEdited = false;
+        return ok;
+      };
       const pick = d => h('label', { className: 'pick' },
-        h('input', { type: 'radio', name: 'dir', checked: direction[picked] === d, onchange: () => { direction[picked] = d; save.disabled = false; } }), d > 0 ? guide.plus : guide.minus);
-      const save = h('button', { className: 'main', disabled: !direction[picked], onclick: () => {
-        const v = typed[picked];
-        if (!Number.isFinite(v)) return toast('Type the angle first.');
-        send('set_reference', { joint: picked, angle: picked === 'knee' ? v * bend : v, dir: direction[picked] });
-      } }, 'Save angle');
+        h('input', { type: 'radio', name: 'dir', checked: j.dir === d, onchange: () => send('set_direction', { joint, dir: d }) }), d > 0 ? guide.plus : guide.minus);
       return [
-        h('p', {}, 'Nudge the servo a little. Which way does the leg go when you press plus?'),
-        jogger(picked),
+        h('p', {}, 'Press plus a few times. Which way does the real leg go?'),
+        jogger(picked, true),
         h('fieldset', {}, h('legend', {}, 'Plus moves the leg'), pick(1), pick(-1)),
-        h('div', { className: 'row' }, h('label', { htmlFor: 'angle' }, 'Angle right now'),
-          h('input', { id: 'angle', type: 'number', step: 'any', value: typed[picked], oninput: e => { typed[picked] = e.target.valueAsNumber; } }), '°'),
-        h('p', { className: 'small soft' }, guide.ask + ' The leg on screen follows what you type, so match it to the real one.'),
-        h('div', { className: 'row' }, save),
+        h('p', { className: 'small soft' }, 'Once this is right, the leg on screen moves the same way as the real one.'),
+        h('div', { className: 'row' }, h('label', { htmlFor: 'angle' }, 'Angle right now'), field, '°'),
+        h('p', { className: 'small soft' }, guide.ask + ' This number follows the servo as you nudge it. Correct it if the real leg is at a different angle.'),
+        h('div', { className: 'row' }, h('button', { className: 'main', disabled: !j.dir, onclick: async () => {
+          if (!angleEdited || await sendAngle()) send('confirm_reference', { joint });
+        } }, 'Save angle')),
       ];
     },
-    4: () => j.powered ? [
-      h('p', {}, 'Walk it to each end of its travel. Stop just before anything touches or the servo starts to buzz, then mark it.'),
-      jogger(picked),
-      h('div', { className: 'row' },
-        h('button', { className: j.min == null ? 'main' : '', onclick: () => send('mark_limit', { joint: picked, end: 'min' }) }, j.min == null ? 'Mark − end' : `− end: ${round(j.min)} µs`),
-        h('button', { className: j.max == null ? 'main' : '', onclick: () => send('mark_limit', { joint: picked, end: 'max' }) }, j.max == null ? 'Mark + end' : `+ end: ${round(j.max)} µs`)),
-    ] : [
-      h('p', {}, 'This servo is off. When you power it, it snaps back to where it was, so hold the leg near that position and keep your fingers clear.'),
-      h('div', { className: 'row' }, h('button', { className: 'hot', disabled: !state.connected, onclick: () => send('power_joint', { joint: picked }) }, 'Power it again')),
-    ],
+    4: () => {
+      if (!j.powered) return powerAgain();
+      const mark = (end, i) => h('button', { className: j.ends[i] == null ? 'main' : '', onclick: () => send('mark_limit', { joint, end }) },
+        j.ends[i] == null ? `Mark ${guide[end]}` : `${guide[end][0].toUpperCase() + guide[end].slice(1)}: ${round(shown(joint, j.ends[i]))}°`);
+      return [
+        h('p', {}, 'Walk it to each end of its travel. Stop just before anything touches or the servo starts to buzz, then mark it.'),
+        jogger(picked),
+        h('p', { className: 'small soft' }, `Plus goes toward ${j.dir > 0 ? guide.high : guide.low}. The app stops at ${j.cad.map(a => round(shown(joint, a))).sort((a, b) => a - b).join('° and ')}°, where parts touch in the CAD.`),
+        h('div', { className: 'row' }, mark('low', 0), mark('high', 1)),
+        h('div', { className: 'live stack' },
+          h('p', { className: 'small' }, 'Is the leg on screen moving the opposite way, or at a different angle?'),
+          h('div', { className: 'row' }, h('button', { onclick: flip }, 'Flip direction'), h('button', { onclick: () => send('edit_reference', { joint }) }, 'Change angle'))),
+      ];
+    },
   };
   const titles = ['Centre the servo', 'Refit the horn', 'Tell the app the angle', 'Mark the ends'];
 
   $('setup').replaceChildren(
-    h('div', { className: 'joints' }, state.joints.map(o => h('button', { 'aria-pressed': o.name === picked, onclick: () => { picked = o.name; } },
+    h('div', { className: 'joints' }, state.joints.map(o => h('button', { 'aria-pressed': o.name === picked, onclick: () => { picked = o.name; angleEdited = false; } },
       o.label, h('span', { className: 'small ' + (o.powered ? 'on' : o.calibrated ? 'done' : 'soft') }, o.powered ? 'Powered' : o.calibrated ? 'Done' : 'Not set')))),
     step === 5
       ? h('div', { className: 'stack' },
         h('h2', {}, `${j.label} is set`),
         h('p', {}, `Range ${rangeText(j)}, from ${round(j.min)} to ${round(j.max)} µs on channel ${j.channel}.`),
         state.ready ? h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => showTab('drive') }, 'Go to Drive')) : h('p', { className: 'soft' }, 'Pick the next joint above.'),
-        h('div', { className: 'row' }, h('button', { onclick: () => { again(); hornOn[picked] = j.powered; send('reset_joint', { joint: picked }); } }, 'Redo setup')))
+        h('div', { className: 'row' }, h('button', { onclick: () => send('edit_reference', { joint }) }, 'Change setup'),
+          h('button', { onclick: () => { again(); send('release', { joint }).then(() => send('reset_joint', { joint })); } }, 'Start over')))
       : h('ol', { className: 'steps' }, titles.map((t, i) => h('li', { className: i + 1 < step ? 'past' : i + 1 > step ? 'todo' : 'now' },
         h('i', {}, i + 1 < step ? '✓' : String(i + 1)), h('h2', {}, t), i + 1 === step && h('div', { className: 'stack' }, bodies[step]())))),
     picked === 'knee' && !j.powered ? pushrodForm() : '',
-    step > 1 && step < 5 ? h('div', { className: 'row' }, h('button', { onclick: () => { again(); const joint = picked; send('release', { joint }).then(() => send('reset_joint', { joint })); } }, 'Start this servo over')) : '',
+    step > 1 && step < 5 ? h('div', { className: 'row' }, h('button', { onclick: () => { again(); send('release', { joint }).then(() => send('reset_joint', { joint })); } }, 'Start this servo over')) : '',
   );
 }
 
@@ -349,7 +366,7 @@ function update(s) {
 
 function drawPage() {
   const s = state, on = s.joints.filter(j => j.powered);
-  const setupKey = [picked, hornOn[picked], s.connected, s.ready, s.pushrod, s.joints.map(j => [j.powered, j.calibrated, j.hasRef, j.min, j.max, j.channel])];
+  const setupKey = [picked, s.connected, s.ready, s.pushrod, s.joints.map(j => [j.powered, j.calibrated, j.hasRef, j.refOk, j.dir, j.min, j.max, j.channel])];
   if (changed(setupKey, lastSetup)) { lastSetup = JSON.stringify(setupKey); renderSetup(); }
   const liveKey = [s.live, s.ready, askLive, s.connected, on.length];
   if (changed(liveKey, lastLive)) { lastLive = JSON.stringify(liveKey); renderLive(); }
@@ -357,6 +374,7 @@ function drawPage() {
   if (changed(movesKey, lastMoves)) { lastMoves = JSON.stringify(movesKey); renderMoves(); }
   updateDrive();
   const pj = s.joints.find(j => j.name === picked);
+  if ($('angle') && !angleEdited && document.activeElement !== $('angle')) $('angle').value = round(shown(picked, pj.angle));
   if ($('pulse')) $('pulse').textContent = `${round(pj.us)} µs` + (pj.moving ? ', moving' : '') + '. 5 µs is about 0.75° at the servo.';
 
   $('release').hidden = !on.length;
@@ -373,8 +391,7 @@ function drawPage() {
   }
 
   if (!view) return;
-  const typing = tab === 'setup' && setupStep(pj) === 3 && Number.isFinite(typed[picked]);
-  shownPose = s.joints.map(j => typing && j.name === picked ? shown(j.name, typed[picked]) : j.angle);
+  shownPose = s.joints.map(j => j.angle);
   view.addTrail(s.foot);
   for (const t of tags) {
     const i = s.joints.findIndex(j => j.name === t.name);
