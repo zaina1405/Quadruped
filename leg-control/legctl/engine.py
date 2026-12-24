@@ -37,12 +37,13 @@ class Joint:
         self.powered = False
         self.last_us = None                      # last pulse really sent
         self.ref_us = self.ref_angle = self.dir = self.min_us = self.max_us = None
+        self.ref_ok = False
 
-    SAVED = ("channel", "last_us", "ref_us", "ref_angle", "dir", "min_us", "max_us")
+    SAVED = ("channel", "last_us", "ref_us", "ref_angle", "dir", "ref_ok", "min_us", "max_us")
 
     @property
     def calibrated(self):
-        return None not in (self.ref_us, self.ref_angle, self.dir, self.min_us, self.max_us)
+        return self.ref_ok and None not in (self.ref_us, self.ref_angle, self.dir, self.min_us, self.max_us)
 
 
 class Engine:
@@ -80,6 +81,8 @@ class Engine:
             for n, saved in data.items():
                 for k in Joint.SAVED:
                     setattr(self.joints[n], k, saved.get(k, getattr(self.joints[n], k)))
+                if "ref_ok" not in saved:                       # file from before ref_ok existed
+                    self.joints[n].ref_ok = saved.get("ref_us") is not None
         elif self.simulate:
             for j in self.joints.values():
                 self._fill_nominal(j)
@@ -100,7 +103,7 @@ class Engine:
 
     def _fill_nominal(self, j):
         """A made-up but sensible calibration, for simulation and on-screen preview only."""
-        j.ref_us, j.ref_angle, j.dir = 1500.0, self.ref_pose(j.name), 1
+        j.ref_us, j.ref_angle, j.dir, j.ref_ok = 1500.0, self.ref_pose(j.name), 1, True
         span = {"abd": (-40, 40), "hip": (-30, 90), "knee": self.leg.ranges["knee"]}[j.name]
         ends = [self._us(j, a) for a in span]
         j.min_us, j.max_us = min(ends), max(ends)
@@ -113,7 +116,11 @@ class Engine:
         if j.calibrated:
             return j
         stand_in = Joint(j.name, j.channel)
-        self._fill_nominal(stand_in)
+        if j.ref_us is None:
+            self._fill_nominal(stand_in)
+        else:                                    # part way through setup: use what is known so far
+            stand_in.ref_us, stand_in.ref_angle, stand_in.dir = j.ref_us, j.ref_angle, j.dir or 1
+            stand_in.min_us, stand_in.max_us = self._cad_window(stand_in)
         return stand_in
 
     def _drive(self, name, angle):
@@ -371,11 +378,16 @@ class Engine:
         self._halt_move_only()
         if j.calibrated:
             lo, hi = j.min_us, j.max_us
+        elif j.ref_ok:
+            lo, hi = self._cad_window(j)
         else:
             lo, hi = (self.servo["min_us"], self.servo["max_us"]) if wide else FIRST_WINDOW
         want = j.target + max(-50.0, min(50.0, float(delta)))
         j.target = min(max(want, min(lo, j.us)), max(hi, j.us))
         if want < lo or want > hi:
+            if j.ref_ok and not j.calibrated:
+                raise Refused("That's as far as the CAD allows before parts touch (%.0f° to %.0f°). You can mark this end here. "
+                              "If the real leg isn't near that angle, change the angle or direction." % self._shown_range(joint))
             raise Refused("That's the end of this servo's %s range." % ("calibrated" if j.calibrated else "allowed"))
 
     def _halt_move_only(self):
@@ -400,38 +412,74 @@ class Engine:
             j.channel = channel
             self._forget(j)
 
-    def set_reference(self, joint, angle, dir):
-        """The leg is at `angle` right now, and a longer pulse moves it in direction `dir`."""
+    # Setup keeps one fact per joint: "at pulse ref_us the joint is at ref_angle, and a longer pulse
+    # moves it in direction dir". The screen follows it from the first entry; ref_ok means the user confirmed it.
+    def set_here(self, joint, angle):
+        """The joint is at `angle` right now."""
         j = self._powered_joint(joint)
         angle, us = float(angle), self._settled(j)
         lo, hi = self.leg.ranges[joint]
         if not lo <= angle <= hi:
-            raise Refused("That angle isn't possible for this joint (%.0f° to %.0f°)."
-                          % tuple(sorted(abs(a) if joint == "knee" else a for a in (lo, hi))))
-        if dir not in (1, -1):
-            raise Refused("Pick which way the joint moves on +.")
-        j.ref_us, j.ref_angle, j.dir = us, angle, dir
-        j.min_us = j.max_us = None
-        self._changed()
+            raise Refused("That angle isn't possible for this joint. In the CAD it goes from %.0f° to %.0f°." % self._shown_range(joint))
+        j.ref_us, j.ref_angle = us, angle
+        self._unconfirm(j)
 
-    def mark_limit(self, joint, end):
-        j = self._powered_joint(joint)
-        if j.calibrated:
-            raise Refused("Press Redo setup to change the limits.")
+    def set_direction(self, joint, dir):
+        """Which way a longer pulse turns the joint. Moves nothing, only changes what the pulses mean."""
+        j = self._joint(joint)
+        if dir not in (1, -1):
+            raise Refused("Pick which way the joint moves on plus.")
         if j.ref_us is None:
             raise Refused("Set the joint's angle first.")
+        if dir != j.dir:
+            j.dir = dir
+            self._unconfirm(j)
+
+    def confirm_reference(self, joint):
+        j = self._powered_joint(joint)
+        if j.ref_us is None or j.dir is None:
+            raise Refused("Set the angle and the direction first.")
+        self._settled(j)
+        j.ref_ok = True
+        self._changed()
+
+    def edit_reference(self, joint):
+        """Back to the angle and direction step, keeping both and leaving the horn where it is."""
+        j = self._joint(joint)
+        self._halt_move_only()
+        self._unconfirm(j)
+
+    def _unconfirm(self, j):
+        j.ref_ok, j.min_us, j.max_us = False, None, None
+        self._changed()
+
+    def _shown_range(self, joint):
+        sign = self.leg.sign if joint == "knee" else 1
+        return tuple(sorted(a * sign for a in self.leg.ranges[joint]))
+
+    def _cad_window(self, j):
+        """Pulses that keep the joint where the CAD parts stay clear."""
+        lo, hi = sorted(self._us(j, a) for a in self.leg.ranges[j.name])
+        return max(lo, self.servo["min_us"]), min(hi, self.servo["max_us"])
+
+    def mark_limit(self, joint, end):
+        """`end` is the joint's own end: "low" is its smallest angle, "high" its largest."""
+        j = self._powered_joint(joint)
+        if j.calibrated:
+            raise Refused("Press Change setup to move the ends.")
+        if not j.ref_ok:
+            raise Refused("Save the joint's angle first.")
+        if end not in ("low", "high"):
+            raise Refused("Unknown end.")
         us = self._settled(j)
-        other = j.max_us if end == "min" else j.min_us
-        if end not in ("min", "max"):
-            raise Refused("Unknown limit.")
-        if other is not None and (other - us if end == "min" else us - other) < MIN_LIMIT_SPAN:
-            raise Refused("The two ends are too close together, or swapped.")
-        lo, hi = sorted(self._us(j, a) for a in self.leg.ranges[joint])
+        lo, hi = self._cad_window(j)
         if not lo - 1 <= us <= hi + 1:
-            sign = self.leg.sign if joint == "knee" else 1
-            raise Refused("In the CAD, parts touch past %.0f° to %.0f°. Come back a little. If the leg looks well inside that, "
-                          "redo the angle and direction." % tuple(sorted(a * sign for a in self.leg.ranges[joint])))
-        setattr(j, end + "_us", us)
+            raise Refused("In the CAD, parts touch outside %.0f° to %.0f°. Come back inside that." % self._shown_range(joint))
+        is_max = (end == "high") == (j.dir > 0)
+        other = j.min_us if is_max else j.max_us
+        if other is not None and (us - other if is_max else other - us) < MIN_LIMIT_SPAN:
+            raise Refused("This is on top of the other end, or past it. Move further away before marking.")
+        setattr(j, "max_us" if is_max else "min_us", us)
         self._changed()
 
     def set_pushrod(self, length, sideways):
@@ -455,6 +503,7 @@ class Engine:
 
     def _forget(self, j):
         j.ref_us = j.ref_angle = j.dir = j.min_us = j.max_us = None
+        j.ref_ok = False
         if not j.powered:
             j.last_us = None
         self._changed()
@@ -516,7 +565,8 @@ class Engine:
     def dismiss(self):
         self.notice = None
 
-    COMMANDS = ("connect power_joint go_live show_start release jog set_channel set_reference mark_limit "
+    COMMANDS = ("connect power_joint go_live show_start release jog set_channel set_here set_direction "
+                "confirm_reference edit_reference mark_limit "
                 "set_pushrod reset_joint set_angle set_foot home play stop set_tempo ping dismiss").split()
 
     def command(self, name, args):
@@ -545,6 +595,11 @@ class Engine:
                     self.board = None
 
     # ---- what the page sees ----
+    def _marked(self, j):
+        """Angles of the marked ends as [low, high], None where not marked."""
+        ends = [None if us is None or j.dir is None else round(self._angle(j, us), 1) for us in (j.min_us, j.max_us)]
+        return ends if (j.dir or 1) > 0 else ends[::-1]
+
     def state(self):
         with self.lock:
             joints, angles = [], []
@@ -556,8 +611,8 @@ class Engine:
                     "name": n, "label": LABELS[n], "channel": j.channel, "powered": j.powered,
                     "calibrated": j.calibrated, "us": round(j.us, 1), "angle": round(angle, 2),
                     "target": round(self._angle(c, j.target), 2), "limits": self._limits_deg(c),
-                    "ref": self.ref_pose(n), "hasRef": j.ref_us is not None,
-                    "min": j.min_us, "max": j.max_us, "moving": abs(j.us - j.target) > 0.5,
+                    "ref": self.ref_pose(n), "hasRef": j.ref_us is not None, "refOk": j.ref_ok,
+                    "dir": j.dir, "ends": self._marked(j), "min": j.min_us, "max": j.max_us, "cad": self.leg.ranges[n], "moving": abs(j.us - j.target) > 0.5,
                 })
             abd, hip, knee = angles
             m = self.move

@@ -123,12 +123,19 @@ class EngineCase(unittest.TestCase):
         for n, d, (lo, hi) in zip(JOINTS, dirs, spans):
             self.e.command("power_joint", {"joint": n, "center": True})
             self.run_for(0.1)
-            self.e.command("set_reference", {"joint": n, "angle": self.e.ref_pose(n), "dir": d})
-            a, b = (lo, hi) if d > 0 else (-hi, -lo)
-            self.jog(n, a)
-            self.e.command("mark_limit", {"joint": n, "end": "min"})
-            self.jog(n, b - a)
-            self.e.command("mark_limit", {"joint": n, "end": "max"})
+            self.reference(n, self.e.ref_pose(n), d)
+            self.jog(n, d * lo)
+            self.e.command("mark_limit", {"joint": n, "end": "low"})
+            self.jog(n, d * (hi - lo))
+            self.e.command("mark_limit", {"joint": n, "end": "high"})
+
+    def reference(self, joint, angle, dir):
+        self.e.command("set_here", {"joint": joint, "angle": angle})
+        self.e.command("set_direction", {"joint": joint, "dir": dir})
+        self.e.command("confirm_reference", {"joint": joint})
+
+    def angle(self, joint):
+        return next(j["angle"] for j in self.e.state()["joints"] if j["name"] == joint)
 
 
 class Uncalibrated(EngineCase):
@@ -162,14 +169,71 @@ class Uncalibrated(EngineCase):
         self.run_for(2)
         self.assertEqual(self.e.board.out[0], 2050)
 
-    def test_wrong_knee_direction_is_caught(self):
+    def test_screen_follows_direction_before_the_ends_are_marked(self):
         e = self.e
         e.command("power_joint", {"joint": "knee", "center": True})
         self.run_for(.1)
-        e.command("set_reference", {"joint": "knee", "angle": -90, "dir": -1})
-        self.jog("knee", 380)
+        e.command("set_here", {"joint": "knee", "angle": -90})
+        self.jog("knee", 50)                               # nudge first, then say it bends more
+        e.command("set_direction", {"joint": "knee", "dir": -1})
+        bent = self.angle("knee")
+        self.assertLess(bent, -95)
+        e.command("confirm_reference", {"joint": "knee"})
+        self.assertAlmostEqual(self.angle("knee"), bent)
+        self.jog("knee", -150)
+        self.assertGreater(self.angle("knee"), -80)
+        out = dict(e.board.out)
+        e.command("set_direction", {"joint": "knee", "dir": 1})      # flipping never moves the servo
+        self.run_for(1)
+        self.assertEqual(e.board.out, out)
+        self.assertLess(self.angle("knee"), -100)
+
+    def test_nudging_before_saving_keeps_the_angle_true(self):
+        self.e.command("power_joint", {"joint": "hip", "center": True})
+        self.run_for(.1)
+        self.e.command("set_here", {"joint": "hip", "angle": 45})
+        self.jog("hip", 100)
+        self.e.command("set_direction", {"joint": "hip", "dir": -1})
+        self.e.command("confirm_reference", {"joint": "hip"})
+        self.assertAlmostEqual(self.angle("hip"), 45 - 100 / self.e.upd, delta=0.1)
+
+    def test_jog_stops_where_cad_parts_touch_and_that_end_can_be_marked(self):
+        for d in (1, -1):
+            e = self.e = self.engine()
+            e.command("power_joint", {"joint": "knee", "center": True})
+            self.run_for(.1)
+            self.reference("knee", -90, d)
+            for sign, end, stop in ((-1, "low", -118), (1, "high", -10)):
+                with self.assertRaisesRegex(Refused, "CAD"):
+                    for _ in range(40):
+                        e.command("jog", {"joint": "knee", "delta": d * sign * 50, "wide": True})
+                self.run_for(10)
+                self.assertAlmostEqual(self.angle("knee"), stop, delta=0.1)
+                e.command("mark_limit", {"joint": "knee", "end": end})
+            self.assertTrue(e.joints["knee"].calibrated)
+            e.command("release", {})
+            e.command("reset_joint", {"joint": "knee"})
+
+    def test_changing_setup_keeps_the_horn_position(self):
+        self.calibrate()
+        e = self.e
+        before, out = self.angle("knee"), dict(e.board.out)
+        e.command("edit_reference", {"joint": "knee"})
+        self.assertAlmostEqual(self.angle("knee"), before, delta=0.1)
+        self.assertEqual(e.board.out, out)
         with self.assertRaises(Refused):
-            e.command("mark_limit", {"joint": "knee", "end": "max"})
+            e.command("go_live", {})
+
+    def test_reads_calibration_saved_by_the_first_version(self):
+        self.calibrate()
+        import json
+        with open(self.e.cal_path) as f:
+            data = json.load(f)
+        for n in JOINTS:
+            del data[n]["ref_ok"]
+        with open(self.e.cal_path, "w") as f:
+            json.dump(data, f)
+        self.assertTrue(self.engine().state()["ready"])
 
 
 class Calibrated(EngineCase):
