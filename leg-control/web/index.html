@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08090b">
+<title>Leg control</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="view" aria-label="3D view of the leg">
+  <canvas id="scene"></canvas>
+  <div id="tags" aria-hidden="true"></div>
+</section>
+<header>
+  <h1>Leg control</h1>
+  <p id="status" role="status"></p>
+</header>
+<button id="release" class="hot" hidden>Release servos<kbd>esc</kbd></button>
+<div id="banner" role="alert" hidden><span></span><button></button></div>
+<p id="hint">Drag the foot to move it</p>
+<div id="dock" role="group" aria-label="Moves"></div>
+<aside>
+  <nav role="tablist">
+    <button role="tab" data-tab="setup">Setup</button>
+    <button role="tab" data-tab="drive">Drive</button>
+  </nav>
+  <div id="setup" role="tabpanel"></div>
+  <div id="drive" role="tabpanel"></div>
+</aside>
+<div id="toast" role="alert"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

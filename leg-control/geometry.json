@@ -1,0 +1,17 @@
+{
+  "_notes": "mm and degrees, measured in Fusion: 'Robot dog Assembly' v13. Points are CAD (x, z) in the side view with the thigh at 45 degrees. abd_offset is from the abduction axis to the leg plane. Ranges are where the CAD parts stay clear of each other; the stand, wires and pushrod were not checked. The pushrod is not in the CAD. pushrod_length was measured on the real leg, ball centre to ball centre. pushrod_sideways, how far apart sideways those centres sit, is an ESTIMATE from the CAD (23 to 29) until it is measured and entered in Setup.",
+  "thigh": 87.0,
+  "shank": 94.79,
+  "foot_ball_r": 17.5,
+  "abd_offset": 46.4,
+  "knee_bend_sign": -1,
+  "knee_servo_shaft": [302.2, -3.46],
+  "knee_joint": [342.72, -44.47],
+  "horn_tip": [342.05, 0.03],
+  "crank_tip": [373.83, -43.52],
+  "pushrod_length": 65.0,
+  "pushrod_sideways": 26.0,
+  "cad_knee_angle": -90.0,
+  "cad_thigh_angle": 45.0,
+  "ranges": {"abd": [-70, 90], "hip": [-90, 90], "knee": [-118, -10]}
+}
